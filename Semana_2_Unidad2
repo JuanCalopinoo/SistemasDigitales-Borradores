@@ -1,0 +1,63 @@
+Apuntes Sistemas Digitales - ESP32
+
+Interfaces Seriales en el ESP32
+
+UART (Comunicacion serie asincrona)
+
+Sirve para conectar dos cosas punto a punto, como el ESP32 con la compu o un GPS. Es asincrona porque no usa cable de reloj, asi que los dos dispositivos tienen que acordar antes la velocidad (el Baud Rate, como 9600 o 115200).
+
+Para conectar siempre hay q cruzar los cables: TX va con RX y RX va con TX, y es obligatorio compartir GND o no lee nada bien. Como no hay reloj, cada byte viaja con un bit de Start al inicio, 8 bits de datos, paridad opcional y un bit de Stop al final para marcar el ritmo.
+
+En el ESP32 hay 3 UARTs: el UART0 (pines 1 y 3) esta reservado para el monitor serie, el UART1 (9 y 10) choca con la flash, asi que para sensores uso el UART2 (pines 16 y 17), aunque por la GPIO Matrix casi cualquier pin sirve.
+
+Ejemplo basico: es como hablar por telefono entre dos personas, los dos pueden hablar y escuchar a la vez (full-duplex), pero solo entran dos en la llamada. Lo bueno es q usa solo 2 cables y tierra, lo malo es que no sirve para varios sensores y si el cable es largo le entra ruido.
+
+I2C
+
+Este bus lo uso cuando quiero conectar varios sensores sin gastar muchos pines. Es sincrono porque lleva reloj y es half-duplex (hablan por turnos por el mismo cable). Usa dos cables: SDA para los datos y SCL para el reloj, mas tierra.
+
+Aqui el ESP32 es el Controller (manda el reloj y dirige) y los sensores son los Targets. Como todos comparten cables, cada sensor tiene una direccion de 7 bits (tipo 0x48 o 0x3C). El ESP32 llama a una direccion y solo ese sensor responde con un ACK.
+
+Algo importante del I2C es que es un bus open-drain, o sea que los sensores solo pueden jalar la linea a tierra (0) o soltarla. Por eso necesita resistencias pull-up a 3.3V para mantener la linea en 1 cuando nadie habla y evitar cortos. En el ESP32 los pines por defecto son GPIO 21 (SDA) y GPIO 22 (SCL).
+
+Ejemplo basico: es como un profe en clase llamando por su nombre a un alumno, solo ese responde mientras los demas se callan. Ahorra bastantes pines y es facil de cablear, pero es mas lento que SPI (100 a 400 kHz) y si dos sensores tienen la misma direccion chocan.
+
+SPI
+
+Cuando necesito mucha velocidad, como para una memoria microSD o una pantalla TFT, uso SPI. Es sincrono y full-duplex real, o sea que envia y recibe bits al mismo tiempo porque tiene cables separados.
+
+Usa 4 señales: SCLK (reloj), MOSI (salida del ESP32), MISO (entrada al ESP32) y CS (Chip Select). En vez de direcciones, usa el cable CS en LOW para elegir con que periferico hablar. Si conecto 3 cosas, necesito 3 pines de CS. En el ESP32 clasico suelo usar VSPI (pines 18, 19, 23 y 5).
+
+Ejemplo basico: es como una autopista de doble via, va rapidisimo (hasta 20 MHz) pero ocupa mas pines.
+
+Para acordarme facil: UART para depurar y conectar 2 cosas, I2C para ahorrar pines con varios sensores lentos, y SPI para maxima velocidad.
+
+Procesamiento Digital de Señales (DSP) y ADC
+
+Analogico vs Digital y Muestreo
+
+El mundo real es analogico (continuo, como una rampa) y el ESP32 es digital (como una escalera de numeros). El ADC se encarga de leer un voltaje y pasarlo a numero.
+
+Una muestra es como una foto de la señal en un instante, y muestrear es tomar esas fotos cada cierto tiempo (periodo $T_s$). La frecuencia de muestreo es $f_s = 1/T_s$. Por ejemplo, si mido cada 100 ms (0.1 s), estoy muestreando a 10 Hz.
+
+Para no perder datos hay que cumplir el Teorema de Nyquist: $f_s > 2 f_{max}$, o sea muestrear a mas del doble de lo mas rapido que cambia la señal. Si muestreo muy lento pasa el aliasing, que es cuando aparece una señal falsa (como las ruedas de un carro en un video que parecen girar al reves).
+
+Cuantizacion y Resolucion
+
+Cuantizar es redondear la lectura al escalon mas cercano. Si mido algo de 5.3 cm con una regla que solo tiene centimetros, anoto 5 y pierdo el 0.3 (ese es el error de cuantizacion).
+
+El ESP32 tiene un ADC de 12 bits, lo que da 4096 escalones (de 0 a 4095), mientras que el Arduino UNO solo tiene 10 bits (1024). Ojo que resolucion no es lo mismo que exactitud: una balanza puede dar muchos decimales pero estar descalibrada.
+
+El ADC del ESP32 y el LM35
+
+En el ESP32 siempre debo usar el ADC1 (pines 32 al 39, como el GPIO 34), porque el ADC2 deja de funcionar si prendo el Wi-Fi.
+
+Como la regla interna del ESP32 mide hasta 1.1 V, usa atenuacion (como un zoom) para leer voltajes mas altos. Hay que elegir la atenuacion mas baja que cubra mi sensor. Ademas, en codigo es mejor usar analogReadMilliVolts() en vez de analogRead() porque ya viene calibrado de fabrica. Si la lectura tiembla por el ruido, le pongo un condensador ceramico de 100 nF (el 104) entre el pin y tierra.
+
+Con el sensor LM35, da 10 mV por cada grado, asi que para sacar la temperatura divido los milivoltios para 10.0 (en float para no perder decimales). Hay que alimentarlo con 5V (VIN) porque con 3.3V falla. Con el LM35 conviene usar atenuacion de 0 dB porque la de 11 dB lee mal debajo de 15 grados, y aqui en Loja en la mañana hace mas frio que eso.
+
+Filtrar y Decidir
+
+Para limpiar el ruido por software uso una media movil, que es promediar las ultimas N muestras (por ejemplo las ultimas 10) usando un bufer circular donde el dato nuevo reemplaza al mas viejo. El unico problema es que mete un pequeño retardo.
+
+Al final, para prender un LED o ventilador uso histeresis (dos umbrales en vez de uno). Si pongo un solo limite en 27 grados, el ruido va a hacer que prenda y apague a cada rato. Mejor lo prendo a 28 grados y lo apago recien cuando baje a 26, igual que la boya de una cisterna.
